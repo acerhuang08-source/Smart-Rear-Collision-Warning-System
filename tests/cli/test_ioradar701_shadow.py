@@ -145,6 +145,10 @@ def test_real_capture_replay_uses_saved_timing_and_no_hardware(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     capture = Path("captures/ioradar701/capture-20261027T015513.515409+0800")
+    if not capture.exists():
+        pytest.skip(
+            "需要本機 ioRadar701 實測檔；captures/ 不在版控內，CI 沒有此檔"
+        )
     monkeypatch.setattr(
         ioradar701_shadow,
         "_PREFLIGHT",
