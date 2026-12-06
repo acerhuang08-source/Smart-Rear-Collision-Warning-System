@@ -14,10 +14,13 @@ from rear_warning.dashboard.server import DashboardServer
 def parser() -> argparse.ArgumentParser:
     result = argparse.ArgumentParser(description="SHADOW 中文瀏覽器儀表板（不開感測硬體）")
     result.add_argument("--capture-root", type=Path, default=Path("shadow-results"))
-    result.add_argument("--source", choices=("LIVE", "REPLAY", "ANY"), default="LIVE")
+    result.add_argument(
+        "--source", choices=("LIVE", "REPLAY", "SERVICE", "ANY"), default="LIVE",
+        help="SERVICE＝開機自動服務的 service-* 紀錄（搭配 --capture-root local-state/autostart-ioradar701）",
+    )
     result.add_argument("--host", default="127.0.0.1")
     result.add_argument("--port", type=int, default=8765)
-    result.add_argument("--history-limit", type=int, default=120)
+    result.add_argument("--history-limit", type=int, default=600)
     result.add_argument("--voice-config", type=Path, default=Path("config/voice-alert.local.toml"))
     return result
 
@@ -41,9 +44,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     source.poll_once()
     source.start()
     server = DashboardServer((options.host, options.port), source)
-    print("實驗資料顯示／未啟用實體警示")
+    print("儀表板只讀紀錄檔，本身不控制燈號或語音")
     print(f"URL=http://{options.host}:{options.port}/")
-    print("本程序只讀 SHADOW 檔案；不開 UART／I²C。Ctrl+C 停止。")
+    print("本程序只讀 SHADOW／LED 紀錄檔；不開 UART／I²C／GPIO。Ctrl+C 停止。")
     try:
         server.serve_forever(poll_interval=0.25)
     except KeyboardInterrupt:

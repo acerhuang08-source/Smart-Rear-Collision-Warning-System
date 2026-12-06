@@ -136,3 +136,81 @@ def test_dashboard_assets_are_local_and_capture_streams_are_line_buffered(tmp_pa
         assert capture.shadow.line_buffering
     finally:
         assert capture.close() == []
+
+
+def _led(timestamp: float, red: bool, yellow: bool, green: bool) -> dict[str, object]:
+    return {
+        "timestamp_seconds": timestamp, "kind": "assessment", "action": "display",
+        "warning_stabilized": "warning", "distance_m": 2.2,
+        "gpio_pattern": {"red_bcm17": red, "yellow_bcm27": yellow, "green_bcm22": green},
+        "gpio_write_applied": True, "vehicle_motion_relaxed": False,
+    }
+
+
+def test_service_capture_is_found_and_reports_led_and_voice(tmp_path: Path) -> None:
+    run = tmp_path / "service-20261207T010000.000000+0800"
+    run.mkdir()
+    write_line(run / "shadow.jsonl", shadow(10.0))
+    (run / "bno055.jsonl").write_text("", encoding="utf-8")
+    write_line(run / "led.jsonl", _led(10.0, False, True, False))
+    write_line(run / "led.jsonl", {
+        "timestamp_seconds": 10.0, "kind": "voice", "voice_event": "delivery",
+        "voice_kind": "distance_attention", "occurred_at_monotonic": 9.0,
+        "outcome": "played", "detail": "ok", "route_ready": True,
+    }, append=True)
+    now = [10.5]
+    source = CaptureDashboardSource(tmp_path, mode="SERVICE", monotonic=lambda: now[0])
+    source.poll_once()
+    write_line(run / "shadow.jsonl", shadow(10.4), append=True)
+    source.poll_once()
+    result = source.snapshot()
+    assert result["run_id"] == run.name
+    assert result["source_state"] == "live"
+    assert result["gpio_enabled"] is True
+    assert result["led"]["pattern"] == {"red": False, "yellow": True, "green": False}
+    assert result["voice"]["last_kind"] == "distance_attention"
+    assert result["voice"]["last_outcome"] == "played"
+    assert result["voice"]["last_age_seconds"] == 1.5
+
+
+def test_shadow_only_capture_reports_no_gpio_and_no_voice(tmp_path: Path) -> None:
+    run = tmp_path / "live-20260101T000000"
+    run.mkdir()
+    write_line(run / "shadow.jsonl", shadow(1.0))
+    (run / "bno055.jsonl").write_text("", encoding="utf-8")
+    source = CaptureDashboardSource(tmp_path, monotonic=lambda: 1.0)
+    source.poll_once()
+    result = source.snapshot()
+    assert result["gpio_enabled"] is False
+    assert result["led"]["available"] is False
+    assert result["led"]["pattern"] is None
+    assert result["voice"]["seen"] is False
+
+
+def test_any_mode_picks_newest_timestamp_not_prefix(tmp_path: Path) -> None:
+    older = tmp_path / "service-20261201T000000"
+    newer = tmp_path / "live-20261207T000000"
+    for run in (older, newer):
+        run.mkdir()
+        write_line(run / "shadow.jsonl", shadow(1.0))
+        (run / "bno055.jsonl").write_text("", encoding="utf-8")
+    source = CaptureDashboardSource(tmp_path, mode="ANY", monotonic=lambda: 1.0)
+    source.poll_once()
+    assert source.snapshot()["run_id"] == newer.name
+
+
+def test_root_with_query_string_serves_page(tmp_path: Path) -> None:
+    source = CaptureDashboardSource(tmp_path)
+    server = DashboardServer(("127.0.0.1", 0), source)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        connection = HTTPConnection("127.0.0.1", server.server_port, timeout=2)
+        connection.request("GET", "/?demo=1")
+        response = connection.getresponse()
+        assert response.status == 200
+        assert "即時感測儀表板" in response.read().decode("utf-8")
+        connection.close()
+    finally:
+        server.shutdown()
+        server.server_close()

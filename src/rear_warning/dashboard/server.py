@@ -22,13 +22,16 @@ class DashboardHandler(BaseHTTPRequestHandler):
     server: DashboardServer
 
     def do_GET(self) -> None:
-        if self.path in {"/", "/index.html"}:
+        path = self.path.split("?", 1)[0]
+        if path in {"/", "/index.html"}:
             body = files("rear_warning.dashboard.static").joinpath("index.html").read_bytes()
             self._send(200, "text/html; charset=utf-8", body)
-        elif self.path == "/api/snapshot":
+        elif path == "/api/snapshot":
             body = json.dumps(self.server.source.snapshot(), ensure_ascii=False).encode()
             self._send(200, "application/json; charset=utf-8", body)
-        elif self.path == "/healthz":
+        elif path == "/favicon.ico":
+            self._send(204, "image/x-icon", b"")
+        elif path == "/healthz":
             self._send(200, "text/plain; charset=utf-8", b"ok\n")
         else:
             self._send(404, "text/plain; charset=utf-8", "找不到頁面\n".encode())
