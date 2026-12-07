@@ -1,5 +1,30 @@
 # Project Handoff
 
+## 2026-12-07：修復 Git 壞參照，工作目錄切到最新 main
+
+- 起點：工作目錄在 `codex/sensor-fusion-motion-classification`（`c11e36c`），與
+  origin 同步；唯一的未追蹤檔是 `MOTO_A2_Plus_中文語音素材_2026-11-07.zip`。
+- 壞參照：`refs/codex/` 下有 2 個 Codex checkpoint 參照，其中
+  `…/86204c9f415641b70fca57e4b165883f/1795519713373/a7949426-dd50-4f60-b119-5cbbe398b2c3`
+  是 0 byte 空檔（2026-11-24 19:28 建立），不指向任何物件，`for-each-ref` 只顯示
+  `warning: ignoring broken ref`。`git update-ref -d`（含 `--no-deref`）在
+  git 2.47.3 回報 `reference broken` 無法刪除，經操作員同意改以 `rm` 刪除該空檔。
+  複查：剩 1 個參照（`6dd7f00b-…`），物件存在，壞參照 0，無警告。
+- 更新：`git fetch origin` 後 `origin/main` 為 `a19c3d3`（Merge PR #18
+  feat/dashboard-demo）。操作員同意 zip 不影響切換，`git switch main` 後
+  `git pull --ff-only` 從 `538d5d1` 快轉到 `a19c3d3`。舊分支已完整併入 main
+  （`main..codex/sensor-fusion-motion-classification` 為空）。zip 保留未追蹤。
+- `c11e36c` 到 `a19c3d3` 只改了 `.github/CODEOWNERS`、dashboard 程式與其測試；
+  雷達、LED、語音、服務相關程式沒有變化。
+- 自啟動服務未停止、未重啟：PID 1063，2026-11-30 11:05:21 啟動，執行中。它從本
+  工作目錄執行，載入的服務程式與 main 相同。
+- 驗證：main 上 `.venv/bin/python -m pytest -q` → 1,540 passed（10.7 s）。跑之前
+  確認測試沒有直接開 UART／I²C／GPIO；測試後工作區未變。只驗證了軟體，沒有在硬體上
+  實測。
+- 清理：另外 clone 的 `/home/topics/Projects/dashboard-test`（`feat/dashboard-demo`，
+  已併入 PR #18）確認無未提交修改、無未推送提交、無 stash、只有 `__pycache__` 被忽略
+  檔後，經操作員同意刪除。
+
 ## 2026-11-26：MOTO A2 Plus 語音警示接入完成並啟用（開機自動播放）
 
 - 開工狀態：Pi 於 18:29:23 開機，自啟動服務 18:29:31 啟動（又一次開機自啟成功）。
