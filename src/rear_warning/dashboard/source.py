@@ -66,8 +66,8 @@ class CaptureDashboardSource:
     ) -> None:
         if history_limit <= 0:
             raise ValueError("history_limit must be greater than zero")
-        if mode not in {"LIVE", "REPLAY", "ANY"}:
-            raise ValueError("mode must be LIVE, REPLAY, or ANY")
+        if mode not in _PREFIXES:
+            raise ValueError("mode must be LIVE, REPLAY, SERVICE, or ANY")
         self.capture_root = capture_root
         self.mode = mode
         self.history = deque(maxlen=history_limit)
@@ -78,8 +78,13 @@ class CaptureDashboardSource:
         self._run_id: str | None = None
         self._shadow_tail = _Tail()
         self._motion_tail = _Tail()
+        self._led_tail = _Tail()
         self._shadow: dict[str, object] | None = None
         self._motion: dict[str, object] | None = None
+        self._led: dict[str, object] | None = None
+        self._led_seen = False
+        self._voice_last: dict[str, object] | None = None
+        self._voice_seen = False
         self._metadata: dict[str, object] = {}
         self._observed_growth = False
         self._initialized_run = False
@@ -126,12 +131,14 @@ class CaptureDashboardSource:
     def _latest_directory(self) -> Path | None:
         if (self.capture_root / "shadow.jsonl").is_file():
             return self.capture_root
-        prefixes = {"LIVE": ("live-",), "REPLAY": ("replay-",), "ANY": ("live-", "replay-")}
+        prefixes = _PREFIXES[self.mode]
         candidates = [
             item for item in self.capture_root.iterdir()
-            if item.is_dir() and item.name.startswith(prefixes[self.mode])
+            if item.is_dir() and item.name.startswith(prefixes)
         ] if self.capture_root.is_dir() else []
-        return max(candidates, key=lambda item: item.name) if candidates else None
+        # Compare the timestamp after the prefix, so ANY never prefers a
+        # prefix that merely sorts later ("service-" > "replay-" > "live-").
+        return max(candidates, key=_stamp_key) if candidates else None
 
     def _poll_locked(self, directory: Path | None) -> None:
         run_id = None if directory is None else directory.name
@@ -139,6 +146,10 @@ class CaptureDashboardSource:
             self._run_id = run_id
             self._shadow = None
             self._motion = None
+            self._led = None
+            self._led_seen = False
+            self._voice_last = None
+            self._voice_seen = False
             self._metadata = {}
             self.history.clear()
             self._observed_growth = self._initialized_run
@@ -146,6 +157,7 @@ class CaptureDashboardSource:
             if directory is not None:
                 self._shadow_tail.reset(directory / "shadow.jsonl")
                 self._motion_tail.reset(directory / "bno055.jsonl")
+                self._led_tail.reset(directory / "led.jsonl")
         if directory is None:
             return
         previous_timestamp = _number(self._shadow, "timestamp_seconds")
@@ -160,6 +172,17 @@ class CaptureDashboardSource:
                 self._append_history(record)
         if motion_records:
             self._motion = motion_records[-1]
+        led_path = directory / "led.jsonl"
+        if led_path.is_file():
+            self._led_seen = True
+        for record in self._led_tail.read():
+            kind = record.get("kind")
+            if kind == "voice":
+                self._voice_seen = True
+                if record.get("voice_event") == "delivery":
+                    self._voice_last = record
+            elif kind in {"assessment", "startup", "cleanup"} or "gpio_pattern" in record:
+                self._led = record
         metadata = directory / "metadata.json"
         if metadata.is_file():
             value = json.loads(metadata.read_text(encoding="utf-8"))
@@ -221,6 +244,13 @@ class CaptureDashboardSource:
         fusion = fusion if isinstance(fusion, dict) else None
         profile = self._metadata.get("bno055_calibration_profile")
         profile = profile if isinstance(profile, dict) else {}
+        led = self._led or {}
+        pattern = led.get("gpio_pattern")
+        pattern = pattern if isinstance(pattern, dict) else None
+        voice = self._voice_last or {}
+        voice_time = _number(voice, "occurred_at_monotonic")
+        if voice_time is None:
+            voice_time = _number(voice, "timestamp_seconds")
         return {
             "generated_monotonic_seconds": now,
             "run_id": self._run_id,
@@ -228,6 +258,29 @@ class CaptureDashboardSource:
             "source_state": source_state,
             "source_reason": source_reason,
             "experimental_warning": "實驗資料顯示／未啟用實體警示",
+            "gpio_enabled": self._led_seen,
+            "led": {
+                "available": self._led is not None,
+                "timestamp_seconds": _number(led, "timestamp_seconds"),
+                "action": led.get("action"),
+                "warning_stabilized": led.get("warning_stabilized"),
+                "distance_m": led.get("distance_m"),
+                "pattern": None if pattern is None else {
+                    "red": bool(pattern.get("red_bcm17")),
+                    "yellow": bool(pattern.get("yellow_bcm27")),
+                    "green": bool(pattern.get("green_bcm22")),
+                },
+                "vehicle_motion_relaxed": led.get("vehicle_motion_relaxed"),
+            },
+            "voice": {
+                "seen": self._voice_seen,
+                "last_kind": voice.get("voice_kind"),
+                "last_outcome": voice.get("outcome"),
+                "last_age_seconds": (
+                    max(0.0, now - voice_time)
+                    if live_age and voice_time is not None else None
+                ),
+            },
             "radar": {
                 "timestamp_seconds": timestamp,
                 "age_seconds": max(0.0, now - timestamp) if live_age and timestamp is not None else None,
@@ -266,6 +319,20 @@ class CaptureDashboardSource:
             "headset": dict(self._headset),
             "distance_history": list(self.history),
         }
+
+
+_PREFIXES: dict[str, tuple[str, ...]] = {
+    "LIVE": ("live-",),
+    "REPLAY": ("replay-",),
+    "SERVICE": ("service-",),
+    "ANY": ("live-", "replay-", "service-"),
+}
+
+
+def _stamp_key(item: Path) -> tuple[str, str]:
+    """Order capture directories by the timestamp that follows the prefix."""
+    _, _, stamp = item.name.partition("-")
+    return stamp, item.name
 
 
 def _number(value: dict[str, object] | None, key: str) -> float | None:
